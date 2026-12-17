@@ -1,0 +1,11 @@
+[project]
+name = "nba-clutch-predictor"
+version = "0.1.0"
+description = "Predict who will take the shot based on the game situation"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "nba-api>=1.12.0",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+]
