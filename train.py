@@ -5,7 +5,7 @@ seed=42
 file_path="shots_2025_26_regular.csv"
 games=pd.read_csv(file_path)
 '''converting raw strings like 'np.int64(163011)' from json file into numbers.
-r"(?<![a-zA-Z0-9_])-?\d+" in re.findall() extracts the numbers, the numbers
+the pattern in re.findall() extracts the numbers, the numbers
 are converted to ints, and then a set collects them all for a lineup of 1 row in the dataset'''
 home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
 away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num) for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
@@ -34,6 +34,27 @@ use this to pull shot rows from dataframe into the 3 sets'''
 def create_mask(ids):
     mask=games["game_id"].isin(ids)
     return games[mask]
+
 train=create_mask(train_ids)
 val=create_mask(val_ids)
 test=create_mask(test_ids)
+
+'''baseline: guessing each team's highest shot taker.
+group training data by shooter_id and team_id,
+then count shooter_id: this gives the count for every shooter_id for every team.
+After grouping, pick the shooter_id with the max count to find each team's
+highest volume shot taker.'''
+grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
+top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
+'''add a guess column that contains the top shooter
+for each team as a guess for being the shooter for that 
+row in val'''
+val["guess"]= val["team_id"].map(top_shooters)
+print(val.head())
+#check baseline accuracy
+correct=0
+for row in val.itertuples():
+    if row.shooter_id==row.guess:
+        correct+=1
+accuracy=(correct/val["shooter_id"].count())*100
+print(accuracy)
