@@ -53,18 +53,17 @@ train=create_mask(train_ids)
 val=create_mask(val_ids)
 test=create_mask(test_ids)
 
-'''baseline: guessing each team's highest shot taker.
-group training data by shooter_id and team_id,
-then count shooter_id: this gives the count for every shooter_id for every team.
-After grouping, pick the shooter_id with the max count to find each team's
-highest volume shot taker.'''
+#baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
+#then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
+# pick the shooter_id with the max count to find each team's highest volume shot taker.
 grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
+#After grouping, pick the shooter_id with the max count to find each team's highest volume shot taker.
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
-'''add a guess column that contains the top shooter
-for each team as a guess for being the shooter for that 
-row in val'''
+
+#add a guess column that contains the top shooter 
+#for each team as a guess for being the shooter for that row in val.
 val["guess"]= val["team_id"].map(top_shooters)
-print(val.head())
+
 #check baseline accuracy
 correct=0
 for row in val.itertuples():
@@ -72,3 +71,29 @@ for row in val.itertuples():
         correct+=1
 accuracy=(correct/val["shooter_id"].count())*100
 print(accuracy)
+
+#filter all rows where "MATCHUP" contains "vs. " 
+#(if a row contains it, then the team_id is of the home team for that row).
+vs_columns=games_df[games_df["MATCHUP"].str.contains("vs. ", na=False, case=False)]
+#list of all game_ids whose rows contain "vs. " in "MATCHUP"
+vs_games=list(vs_columns["GAME_ID"])
+# mask to filter games_df using vs_games.
+game_mask= games_df["GAME_ID"].isin(vs_games)
+# filtered dataframe using the mask.
+different_games=(games_df[~game_mask])
+# exceptions which were played at neutral venues; NBA designated teams after '@' as home teams.
+matchups=different_games["MATCHUP"].str.split("@ ")
+# extract home teams
+extracted_team=matchups.str[1]
+# create mask to filter games played at neutral venues.
+alt_mask= different_games["TEAM_ABBREVIATION"]==extracted_team
+# filter dataframe using the mask.
+matchups_final=different_games[alt_mask]
+# home team lookup table, formed by combining home team rows("vs. " rows)
+# and neutral venue rows(home= team after the '@')
+home_team_table= pd.concat([vs_columns, matchups_final])
+# set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
+index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
+# add column "home_team_id" to val using .map()
+val["home_team_id"]= val["game_id"].map(index)
+
