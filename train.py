@@ -1,21 +1,30 @@
 import pandas as pd
 import numpy as np
 import re
+from nba_api.stats.endpoints import leaguegamefinder
+pd.set_option('display.max_columns', None)
+pd.set_option('display.max_rows', None)
+pd.set_option('display.width', 1000)
+gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
+                                              league_id_nullable="00")
+games_df= gamefinder.get_data_frames()[0]
 seed=42
 file_path="shots_2025_26_regular.csv"
-games=pd.read_csv(file_path)
-'''converting raw strings like 'np.int64(163011)' from json file into numbers.
-the pattern in re.findall() extracts the numbers, the numbers
-are converted to ints, and then a set collects them all for a lineup of 1 row in the dataset'''
-home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
-away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num) for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
-'''creating masks for home and away lineups
-returns true only if lineups are faulty'''
+games=pd.read_csv(file_path, dtype={"game_id": str})
+
+#converting raw strings like 'np.int64(163011)' from json file into numbers. 
+# he pattern in re.findall() extracts the numbers, the numbers are converted to ints,
+#  and then a set collects them all for a lineup of 1 row in the dataset
+home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) 
+                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
+away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num) 
+                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
+
+#creating masks for home and away lineups returns true only if lineups are faulty
 home_lineups=home_lineups.apply(lambda x: len(x)!=5)
 away_lineups=away_lineups.apply(lambda x: len(x)!=5)
-'''combine the masks and then flip them.
-this filters the dataframe to rows where only 5 man lineups
-are present.'''
+
+#combine the masks and then flip them, this filters the dataframe to rows where only 5 man lineups are present
 games=games[~(home_lineups | away_lineups)]
 game_ids=games["game_id"].unique()
 #shuffle the games before splitting into training, validation and testing
@@ -29,9 +38,14 @@ train_ids=game_ids[0:train_end]
 val_ids=game_ids[train_end:val_end]
 test_ids=game_ids[val_end:]
 
-'''function to create masks for each of the 3 sets.
-use this to pull shot rows from dataframe into the 3 sets'''
 def create_mask(ids):
+    """ return the masked dataframe for train, val and test
+    
+    Args:
+        ids (np.ndarray): numpy array containing ids for train/val/test
+    
+    Returns:
+        pd.Dataframe: rows of games whose game_id is in ids """
     mask=games["game_id"].isin(ids)
     return games[mask]
 
