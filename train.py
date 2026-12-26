@@ -12,7 +12,7 @@ seed=42
 file_path="shots_2025_26_regular.csv"
 games=pd.read_csv(file_path, dtype={"game_id": str})
 
-#converting raw strings like 'np.int64(163011)' from json file into numbers. 
+#converting raw strings like 'np.int64(163011)' from csv file into numbers. 
 # he pattern in re.findall() extracts the numbers, the numbers are converted to ints,
 #  and then a set collects them all for a lineup of 1 row in the dataset
 home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) 
@@ -21,17 +21,17 @@ away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num)
                                             for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
 
 #creating masks for home and away lineups returns true only if lineups are faulty
-home_lineups=home_lineups.apply(lambda x: len(x)!=5)
-away_lineups=away_lineups.apply(lambda x: len(x)!=5)
-
+home_lineups_mask=home_lineups.apply(lambda x: len(x)!=5)
+away_lineups_mask=away_lineups.apply(lambda x: len(x)!=5)
+games["home_team_lineup"]= home_lineups
+games["away_team_lineup"]= away_lineups
 #combine the masks and then flip them, this filters the dataframe to rows where only 5 man lineups are present
-games=games[~(home_lineups | away_lineups)]
-game_ids=games["game_id"].unique()
-#shuffle the games before splitting into training, validation and testing
+games=games[~(home_lineups_mask | away_lineups_mask)]
+game_ids=np.asarray(games["game_id"].unique())
 rng=np.random.default_rng(seed)
 rng.shuffle(game_ids)
 total=int(games["game_id"].nunique())
-#split game ids into training, validation, testing
+assert len(set(game_ids))==1230, "shuffle repeated a game"
 train_end=int(0.7*total)
 val_end=int((0.15*total)+train_end)
 train_ids=game_ids[0:train_end]
@@ -57,43 +57,58 @@ test=create_mask(test_ids)
 #then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
 # pick the shooter_id with the max count to find each team's highest volume shot taker.
 grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
-#After grouping, pick the shooter_id with the max count to find each team's highest volume shot taker.
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
-
-#add a guess column that contains the top shooter 
-#for each team as a guess for being the shooter for that row in val.
 val["guess"]= val["team_id"].map(top_shooters)
 
-#check baseline accuracy
-correct=0
-for row in val.itertuples():
-    if row.shooter_id==row.guess:
-        correct+=1
-accuracy=(correct/val["shooter_id"].count())*100
-print(accuracy)
+def check_accuracy(guess_column):
+    """Return the accuracy of a guess"""
+    comparision=val["shooter_id"]==val[guess_column]
+    correct=comparision.sum()
+    accuracy=(correct/val["shooter_id"].count())*100
+    return accuracy
 
 #filter all rows where "MATCHUP" contains "vs. " 
 #(if a row contains it, then the team_id is of the home team for that row).
 vs_columns=games_df[games_df["MATCHUP"].str.contains("vs. ", na=False, case=False)]
-#list of all game_ids whose rows contain "vs. " in "MATCHUP"
 vs_games=list(vs_columns["GAME_ID"])
-# mask to filter games_df using vs_games.
 game_mask= games_df["GAME_ID"].isin(vs_games)
-# filtered dataframe using the mask.
 different_games=(games_df[~game_mask])
 # exceptions which were played at neutral venues; NBA designated teams after '@' as home teams.
 matchups=different_games["MATCHUP"].str.split("@ ")
-# extract home teams
 extracted_team=matchups.str[1]
 # create mask to filter games played at neutral venues.
 alt_mask= different_games["TEAM_ABBREVIATION"]==extracted_team
-# filter dataframe using the mask.
 matchups_final=different_games[alt_mask]
 # home team lookup table, formed by combining home team rows("vs. " rows)
 # and neutral venue rows(home= team after the '@')
 home_team_table= pd.concat([vs_columns, matchups_final])
 # set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
 index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
-# add column "home_team_id" to val using .map()
 val["home_team_id"]= val["game_id"].map(index)
 
+def get_highest_volume_shooter(row):
+    """Return the highest volume shooter(in training games) that is on the floor.
+    
+    Args:
+        row (pd.Series): shot row containing team_id, home_team_id, home_team_lineup, away_team_lineup
+        
+    Returns:
+        int: ID of the highest volume shooter that is in the lineup right now
+    """
+    if row.team_id == row.home_team_id:
+        lineup= row.home_team_lineup
+    else:
+        lineup= row.away_team_lineup    
+    best_count=0
+    # set best_shooter to the first player in the lineup,
+    # in case all 5 players in the lineup do not have a shot in train
+    lineup_list=list(lineup)
+    best_shooter=lineup_list[0]
+    for shooter in lineup:
+        if grouped.get((row.team_id, shooter),0)>best_count:
+            best_count= grouped.get((row.team_id,shooter),0)
+            best_shooter=shooter
+    return best_shooter
+val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1)
+print(check_accuracy("guess"))
+print(check_accuracy("smart_guess"))
