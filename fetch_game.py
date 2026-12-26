@@ -4,17 +4,13 @@ import unicodedata
 import os
 import time
 import re
-# show all columns/rows when printing DataFrames
 pd.set_option('display.max_columns', None)
 pd.set_option('display.max_rows', None)
 pd.set_option('display.width', 1000)
-# get every 2025-26 regular season game
 gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
                                               league_id_nullable="00")
 games= gamefinder.get_data_frames()[0]
-print(games.head())
 gameid=games["GAME_ID"]
-# CSV where shot rows are saved
 file_path="shots_2025_26_regular.csv"
 
 def quarter_starters(pbp, boxscore, period, team_id):
@@ -28,8 +24,7 @@ def quarter_starters(pbp, boxscore, period, team_id):
         
     Returns:
         set: player IDs of the team's five starters for that period.
-        """
-    # only this quarter's rows for this team
+    """
     filtered_pbp=pbp[(pbp["period"]== period) & (pbp["teamId"]== team_id)]
     subbed_in_quarterset=set()
     quarter_starterset=set()
@@ -91,7 +86,6 @@ def remove_accents(text):
     nfd=unicodedata.normalize("NFD",text)
     return "".join(ch for ch in nfd if unicodedata.combining(ch)==0)
 
-# builds one DataFrame of shot rows, where one rows represents one shot, for a single game
 def build_shot_rows(game_id):
     """ Return Dataset of shot rows for one game
     
@@ -102,7 +96,6 @@ def build_shot_rows(game_id):
         pd.DataFrame: Dataframe with game_id, team_id, shooter_id, quarter, clock,
         score difference, home_team_lineup and away_team_lineup for each shot in a game
         """
-    # fetch play-by-play and boxscore for this game
     pbp=playbyplayv3.PlayByPlayV3(game_id)
     pbp= pbp.get_data_frames()[0]
     boxscore=boxscoretraditionalv3.BoxScoreTraditionalV3(game_id)
@@ -138,7 +131,6 @@ def build_shot_rows(game_id):
     pbp["scoreAway"]=pbp["scoreAway"].ffill()
     pbp["scoreAway"]=pd.to_numeric(pbp["scoreAway"],errors="coerce")
 
-    # one pass over the whole game, in order
     for row in pbp.itertuples():
 
         # for a new quarter, lineups can change at the break, so work out who started this quarter
