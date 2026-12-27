@@ -5,11 +5,11 @@ from nba_api.stats.endpoints import leaguegamefinder
 pd.set_option('display.max_columns', None)
 pd.set_option('display.max_rows', None)
 pd.set_option('display.width', 1000)
+seed=42
+file_path="shots_2025_26_regular.csv"
 gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
                                               league_id_nullable="00")
 games_df= gamefinder.get_data_frames()[0]
-seed=42
-file_path="shots_2025_26_regular.csv"
 games=pd.read_csv(file_path, dtype={"game_id": str})
 
 #converting raw strings like 'np.int64(163011)' from csv file into numbers. 
@@ -27,6 +27,12 @@ games["home_team_lineup"]= home_lineups
 games["away_team_lineup"]= away_lineups
 #combine the masks and then flip them, this filters the dataframe to rows where only 5 man lineups are present
 games=games[~(home_lineups_mask | away_lineups_mask)]
+def convert_clock(clock):
+    """Returns the time left on the clock in seconds, PT11M34.00S -> 694"""
+    time_list=re.findall(r"\d+", clock)
+    total_seconds=(int(time_list[0])*60) + int(time_list[1])
+    return total_seconds
+games["clock_seconds"]=games["clock"].apply(convert_clock)
 game_ids=np.asarray(games["game_id"].unique())
 rng=np.random.default_rng(seed)
 rng.shuffle(game_ids)
@@ -53,6 +59,7 @@ train=create_mask(train_ids)
 val=create_mask(val_ids)
 test=create_mask(test_ids)
 
+
 #baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
 #then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
 # pick the shooter_id with the max count to find each team's highest volume shot taker.
@@ -60,11 +67,11 @@ grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count()
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
 val["guess"]= val["team_id"].map(top_shooters)
 
-def check_accuracy(guess_column):
+def check_accuracy(table,guess_column):
     """Return the accuracy of a guess"""
-    comparision=val["shooter_id"]==val[guess_column]
+    comparision=table["shooter_id"]==table[guess_column]
     correct=comparision.sum()
-    accuracy=(correct/val["shooter_id"].count())*100
+    accuracy=(correct/table["shooter_id"].count())*100
     return accuracy
 
 #filter all rows where "MATCHUP" contains "vs. " 
@@ -86,7 +93,7 @@ home_team_table= pd.concat([vs_columns, matchups_final])
 index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
 val["home_team_id"]= val["game_id"].map(index)
 
-def get_highest_volume_shooter(row):
+def get_highest_volume_shooter(row, shot_counts):
     """Return the highest volume shooter(in training games) that is on the floor.
     
     Args:
@@ -105,10 +112,30 @@ def get_highest_volume_shooter(row):
     lineup_list=list(lineup)
     best_shooter=lineup_list[0]
     for shooter in lineup:
-        if grouped.get((row.team_id, shooter),0)>best_count:
-            best_count= grouped.get((row.team_id,shooter),0)
+        if shot_counts.get((row.team_id, shooter),0)>best_count:
+            best_count= shot_counts.get((row.team_id,shooter),0)
             best_shooter=shooter
     return best_shooter
-val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1)
-print(check_accuracy("guess"))
-print(check_accuracy("smart_guess"))
+val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
+def  get_clutch_rows(table):
+    """Returns table with only clutch rows(4th quarter or OT,
+      300 seconds or less left on clock, score difference of 5 or less)"""
+    quarter_mask=table["quarter"]>=4
+    clock_mask=table["clock_seconds"]<=300
+    score_mask=abs(table["score_difference"])<=5
+    return table[quarter_mask & clock_mask & score_mask]
+clutch_time_train=get_clutch_rows(train)
+clutch_grouped=clutch_time_train.groupby(["team_id","shooter_id"])["shooter_id"].count()
+clutch_shooters=clutch_grouped.groupby(level="team_id").idxmax().str[1]
+clutch_time_val=get_clutch_rows(val)
+clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_grouped)
+print(check_accuracy(val,"smart_guess"))
+print(check_accuracy(clutch_time_val,"clutch_guess"))
+#print(len(clutch_time_train), len(clutch_time_val))
+#print("top shooters\n",top_shooters)
+#print("clutch shooters\n",clutch_shooters)
+#compare=top_shooters==clutch_shooters
+#print(compare.sum())
+#print(check_accuracy("guess"))
+#print(check_accuracy("smart_guess"))
+
