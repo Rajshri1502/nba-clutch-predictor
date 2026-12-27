@@ -31,19 +31,25 @@ def check_accuracy(table,guess_column):
     accuracy=(correct/table["shooter_id"].count())*100
     return accuracy
 
+def get_shooting_lineup(row):
+    """Return the shooting team's lineup"""
+    if row.team_id==row.home_team_id:
+        lineup=row.home_team_lineup
+    else:
+        lineup=row.away_team_lineup
+    return lineup
+    
 def get_highest_volume_shooter(row, shot_counts):
     """Return the highest volume shooter(in training games) that is on the floor.
     
     Args:
         row (pd.Series): shot row containing team_id, home_team_id, home_team_lineup, away_team_lineup
+        shot_counts (pd.Series): shot counts for each player for each team
         
     Returns:
         int: ID of the highest volume shooter that is in the lineup right now
     """
-    if row.team_id == row.home_team_id:
-        lineup= row.home_team_lineup
-    else:
-        lineup= row.away_team_lineup    
+    lineup=get_shooting_lineup(row)    
     best_count=0
     # set best_shooter to the first player in the lineup,
     # in case all 5 players in the lineup do not have a shot in train
@@ -117,13 +123,21 @@ test=create_mask(test_ids)
 #baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
 #then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
 # pick the shooter_id with the max count to find each team's highest volume shot taker.
-grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
+grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count()
+grouped.index= grouped.index.set_names("player_id",level=1) 
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
 val["guess"]= val["team_id"].map(top_shooters)
 val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
+# get the lineup of the shooting team in train
+train["shooting_lineup"]=train.apply(get_shooting_lineup, axis=1)
+# exploding 1 shooting lineup into 5 player rows per row in train
+exploded_train=train.explode("shooting_lineup",ignore_index=True)
 clutch_time_train=get_clutch_rows(train)
 clutch_grouped=clutch_time_train.groupby(["team_id","shooter_id"])["shooter_id"].count()
 clutch_shooters=clutch_grouped.groupby(level="team_id").idxmax().str[1]
+# count the number of times a player was on court for every shot his team took
+exploded_grouped=exploded_train.groupby(["team_id","shooting_lineup"])["shooting_lineup"].count()
+exploded_grouped.index=exploded_grouped.index.set_names("player_id",level=1)
 clutch_time_val=get_clutch_rows(val)
 clutch_filter_mask=val.index.isin(clutch_time_val.index)
 clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_grouped)
@@ -134,3 +148,9 @@ print("smart guess on val:  ",check_accuracy(val,"smart_guess"))
 print("smart guess on clutch val:   ",check_accuracy(clutch_time_val,"smart_guess"))
 print("clutch guess on clutch val:  ",check_accuracy(clutch_time_val,"clutch_guess"))
 print("final guess: ", check_accuracy(val,"final_guess"))
+# total shots favours the player who played more, even if another player played less but shot more in 
+# the games he played, so use the player's share of the teams shots while he was on court
+shot_shares=grouped/exploded_grouped
+# replace blanks in shot_share with 0, since it is possible 
+# there are players who were on the floor but never took a shot in train
+shot_shares_cleaned=shot_shares.fillna(0)
