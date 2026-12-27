@@ -98,9 +98,9 @@ matchups_final=different_games[alt_mask]
 # home team lookup table, formed by combining home team rows("vs. " rows)
 # and neutral venue rows(home= team after the '@')
 home_team_table= pd.concat([vs_columns, matchups_final])
-
 # set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
 index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
+games["home_team_id"]=games["game_id"].map(index)
 game_ids=np.asarray(games["game_id"].unique())
 rng=np.random.default_rng(seed)
 rng.shuffle(game_ids)
@@ -114,20 +114,23 @@ test_ids=game_ids[val_end:]
 train=create_mask(train_ids)
 val=create_mask(val_ids)
 test=create_mask(test_ids)
-
 #baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
 #then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
 # pick the shooter_id with the max count to find each team's highest volume shot taker.
 grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
 val["guess"]= val["team_id"].map(top_shooters)
-val["home_team_id"]= val["game_id"].map(index)
 val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
 clutch_time_train=get_clutch_rows(train)
 clutch_grouped=clutch_time_train.groupby(["team_id","shooter_id"])["shooter_id"].count()
 clutch_shooters=clutch_grouped.groupby(level="team_id").idxmax().str[1]
 clutch_time_val=get_clutch_rows(val)
+clutch_filter_mask=val.index.isin(clutch_time_val.index)
 clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_grouped)
+# final guess combines smart guess on normal rows and clutch guess on clutch rows
+val["final_guess"]=val["smart_guess"]
+val.loc[clutch_filter_mask,"final_guess"]=clutch_time_val["clutch_guess"]
 print("smart guess on val:  ",check_accuracy(val,"smart_guess"))
 print("smart guess on clutch val:   ",check_accuracy(clutch_time_val,"smart_guess"))
 print("clutch guess on clutch val:  ",check_accuracy(clutch_time_val,"clutch_guess"))
+print("final guess: ", check_accuracy(val,"final_guess"))
