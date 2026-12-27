@@ -7,42 +7,11 @@ pd.set_option('display.max_rows', None)
 pd.set_option('display.width', 1000)
 seed=42
 file_path="shots_2025_26_regular.csv"
-gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
-                                              league_id_nullable="00")
-games_df= gamefinder.get_data_frames()[0]
-games=pd.read_csv(file_path, dtype={"game_id": str})
-
-#converting raw strings like 'np.int64(163011)' from csv file into numbers. 
-# he pattern in re.findall() extracts the numbers, the numbers are converted to ints,
-#  and then a set collects them all for a lineup of 1 row in the dataset
-home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) 
-                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
-away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num) 
-                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
-
-#creating masks for home and away lineups returns true only if lineups are faulty
-home_lineups_mask=home_lineups.apply(lambda x: len(x)!=5)
-away_lineups_mask=away_lineups.apply(lambda x: len(x)!=5)
-games["home_team_lineup"]= home_lineups
-games["away_team_lineup"]= away_lineups
-#combine the masks and then flip them, this filters the dataframe to rows where only 5 man lineups are present
-games=games[~(home_lineups_mask | away_lineups_mask)]
 def convert_clock(clock):
     """Returns the time left on the clock in seconds, PT11M34.00S -> 694"""
     time_list=re.findall(r"\d+", clock)
     total_seconds=(int(time_list[0])*60) + int(time_list[1])
     return total_seconds
-games["clock_seconds"]=games["clock"].apply(convert_clock)
-game_ids=np.asarray(games["game_id"].unique())
-rng=np.random.default_rng(seed)
-rng.shuffle(game_ids)
-total=int(games["game_id"].nunique())
-assert len(set(game_ids))==1230, "shuffle repeated a game"
-train_end=int(0.7*total)
-val_end=int((0.15*total)+train_end)
-train_ids=game_ids[0:train_end]
-val_ids=game_ids[train_end:val_end]
-test_ids=game_ids[val_end:]
 
 def create_mask(ids):
     """ return the masked dataframe for train, val and test
@@ -55,43 +24,12 @@ def create_mask(ids):
     mask=games["game_id"].isin(ids)
     return games[mask]
 
-train=create_mask(train_ids)
-val=create_mask(val_ids)
-test=create_mask(test_ids)
-
-
-#baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
-#then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
-# pick the shooter_id with the max count to find each team's highest volume shot taker.
-grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
-top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
-val["guess"]= val["team_id"].map(top_shooters)
-
 def check_accuracy(table,guess_column):
     """Return the accuracy of a guess"""
     comparision=table["shooter_id"]==table[guess_column]
     correct=comparision.sum()
     accuracy=(correct/table["shooter_id"].count())*100
     return accuracy
-
-#filter all rows where "MATCHUP" contains "vs. " 
-#(if a row contains it, then the team_id is of the home team for that row).
-vs_columns=games_df[games_df["MATCHUP"].str.contains("vs. ", na=False, case=False)]
-vs_games=list(vs_columns["GAME_ID"])
-game_mask= games_df["GAME_ID"].isin(vs_games)
-different_games=(games_df[~game_mask])
-# exceptions which were played at neutral venues; NBA designated teams after '@' as home teams.
-matchups=different_games["MATCHUP"].str.split("@ ")
-extracted_team=matchups.str[1]
-# create mask to filter games played at neutral venues.
-alt_mask= different_games["TEAM_ABBREVIATION"]==extracted_team
-matchups_final=different_games[alt_mask]
-# home team lookup table, formed by combining home team rows("vs. " rows)
-# and neutral venue rows(home= team after the '@')
-home_team_table= pd.concat([vs_columns, matchups_final])
-# set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
-index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
-val["home_team_id"]= val["game_id"].map(index)
 
 def get_highest_volume_shooter(row, shot_counts):
     """Return the highest volume shooter(in training games) that is on the floor.
@@ -116,7 +54,7 @@ def get_highest_volume_shooter(row, shot_counts):
             best_count= shot_counts.get((row.team_id,shooter),0)
             best_shooter=shooter
     return best_shooter
-val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
+
 def  get_clutch_rows(table):
     """Returns table with only clutch rows(4th quarter or OT,
       300 seconds or less left on clock, score difference of 5 or less)"""
@@ -124,18 +62,72 @@ def  get_clutch_rows(table):
     clock_mask=table["clock_seconds"]<=300
     score_mask=abs(table["score_difference"])<=5
     return table[quarter_mask & clock_mask & score_mask]
+
+gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
+                                              league_id_nullable="00")
+games_df= gamefinder.get_data_frames()[0]
+games=pd.read_csv(file_path, dtype={"game_id": str})
+#converting raw strings like 'np.int64(163011)' from csv file into numbers. 
+# the pattern in re.findall() extracts the numbers, the numbers are converted to ints,
+# and then a set collects them all for a lineup of 1 row in the dataset
+home_lineups=games["home_team_lineup"].apply(lambda s: set(int(num) 
+                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
+away_lineups=games["away_team_lineup"].apply(lambda s: set(int(num) 
+                                            for num in re.findall(r"(?<![a-zA-Z0-9_])-?\d+",s)))
+#creating masks for home and away lineups returns true only if lineups are faulty
+home_lineups_mask=home_lineups.apply(lambda x: len(x)!=5)
+away_lineups_mask=away_lineups.apply(lambda x: len(x)!=5)
+games["home_team_lineup"]= home_lineups
+games["away_team_lineup"]= away_lineups
+#combine the masks and then flip them, this filters the dataframe to rows where only 5 man lineups are present
+games=games[~(home_lineups_mask | away_lineups_mask)]
+
+games["clock_seconds"]=games["clock"].apply(convert_clock)
+#filter all rows where "MATCHUP" contains "vs. " 
+#(if a row contains it, then the team_id is of the home team for that row).
+vs_columns=games_df[games_df["MATCHUP"].str.contains("vs. ", na=False, case=False)]
+vs_games=list(vs_columns["GAME_ID"])
+game_mask= games_df["GAME_ID"].isin(vs_games)
+different_games=(games_df[~game_mask])
+# exceptions which were played at neutral venues; NBA designated teams after '@' as home teams.
+matchups=different_games["MATCHUP"].str.split("@ ")
+extracted_team=matchups.str[1]
+# create mask to filter games played at neutral venues.
+alt_mask= different_games["TEAM_ABBREVIATION"]==extracted_team
+matchups_final=different_games[alt_mask]
+# home team lookup table, formed by combining home team rows("vs. " rows)
+# and neutral venue rows(home= team after the '@')
+home_team_table= pd.concat([vs_columns, matchups_final])
+
+# set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
+index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
+game_ids=np.asarray(games["game_id"].unique())
+rng=np.random.default_rng(seed)
+rng.shuffle(game_ids)
+total=int(games["game_id"].nunique())
+assert len(set(game_ids))==1230, "shuffle repeated a game"
+train_end=int(0.7*total)
+val_end=int((0.15*total)+train_end)
+train_ids=game_ids[0:train_end]
+val_ids=game_ids[train_end:val_end]
+test_ids=game_ids[val_end:]
+train=create_mask(train_ids)
+val=create_mask(val_ids)
+test=create_mask(test_ids)
+
+#baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
+#then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
+# pick the shooter_id with the max count to find each team's highest volume shot taker.
+grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count() 
+top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
+val["guess"]= val["team_id"].map(top_shooters)
+val["home_team_id"]= val["game_id"].map(index)
+val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
 clutch_time_train=get_clutch_rows(train)
 clutch_grouped=clutch_time_train.groupby(["team_id","shooter_id"])["shooter_id"].count()
 clutch_shooters=clutch_grouped.groupby(level="team_id").idxmax().str[1]
 clutch_time_val=get_clutch_rows(val)
 clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_grouped)
-print(check_accuracy(val,"smart_guess"))
-print(check_accuracy(clutch_time_val,"clutch_guess"))
-#print(len(clutch_time_train), len(clutch_time_val))
-#print("top shooters\n",top_shooters)
-#print("clutch shooters\n",clutch_shooters)
-#compare=top_shooters==clutch_shooters
-#print(compare.sum())
-#print(check_accuracy("guess"))
-#print(check_accuracy("smart_guess"))
-
+print("smart guess on val:  ",check_accuracy(val,"smart_guess"))
+print("smart guess on clutch val:   ",check_accuracy(clutch_time_val,"smart_guess"))
+print("clutch guess on clutch val:  ",check_accuracy(clutch_time_val,"clutch_guess"))

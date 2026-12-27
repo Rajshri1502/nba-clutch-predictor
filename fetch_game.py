@@ -3,14 +3,9 @@ import pandas as pd
 import unicodedata
 import os
 import time
-import re
 pd.set_option('display.max_columns', None)
 pd.set_option('display.max_rows', None)
 pd.set_option('display.width', 1000)
-gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
-                                              league_id_nullable="00")
-games= gamefinder.get_data_frames()[0]
-gameid=games["GAME_ID"]
 file_path="shots_2025_26_regular.csv"
 
 def quarter_starters(pbp, boxscore, period, team_id):
@@ -203,6 +198,9 @@ def build_shot_rows(game_id):
                 print(f"warning, lineup shooter mismatch for {row.team_id}")   
     return dataset
 
+gamefinder= leaguegamefinder.LeagueGameFinder(season_nullable="2025-26", season_type_nullable="Regular Season", 
+                                              league_id_nullable="00")
+games= gamefinder.get_data_frames()[0]  
 #checkpoint: if the CSV exists, collect game IDs already saved so they get skipped
 #(dtype str keeps the leading zeros in game IDs)
 if os.path.isfile(file_path):
