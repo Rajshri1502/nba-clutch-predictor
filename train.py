@@ -44,7 +44,7 @@ def get_highest_volume_shooter(row, shot_counts):
     
     Args:
         row (pd.Series): shot row containing team_id, home_team_id, home_team_lineup, away_team_lineup
-        shot_counts (pd.Series): shot counts for each player for each team
+        shot_counts (pd.Series): shot counts/ shot shares of each player for each team
         
     Returns:
         int: ID of the highest volume shooter that is in the lineup right now
@@ -107,6 +107,8 @@ home_team_table= pd.concat([vs_columns, matchups_final])
 # set "GAME_ID" as index for home team table, so .map() can use it to search for a "TEAM_ID".
 index= home_team_table.set_index("GAME_ID")["TEAM_ID"]
 games["home_team_id"]=games["game_id"].map(index)
+# shuffle and split by game and not by row, because shots from the same game are alike
+# if one game were in both train and val, the score would look better than it really is
 game_ids=np.asarray(games["game_id"].unique())
 rng=np.random.default_rng(seed)
 rng.shuffle(game_ids)
@@ -122,22 +124,53 @@ val=create_mask(val_ids)
 test=create_mask(test_ids)
 #baseline: guessing each team's highest shot taker, group training data by shooter_id and team_id, 
 #then count shooter_id: this gives the count for every shooter_id for every team. After grouping, 
-# pick the shooter_id with the max count to find each team's highest volume shot taker.
+#pick the shooter_id with the max count to find each team's highest volume shot taker.
 grouped= train.groupby(["team_id", "shooter_id"])["shooter_id"].count()
+#pandas lines up tables by index name when dividing; one table said shooter_id
+#and the other shooting_lineup, so they needed the same name
 grouped.index= grouped.index.set_names("player_id",level=1) 
 top_shooters= grouped.groupby(level="team_id").idxmax().str[1]
-val["guess"]= val["team_id"].map(top_shooters)
-val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
-# get the lineup of the shooting team in train
 train["shooting_lineup"]=train.apply(get_shooting_lineup, axis=1)
 # exploding 1 shooting lineup into 5 player rows per row in train
 exploded_train=train.explode("shooting_lineup",ignore_index=True)
 clutch_time_train=get_clutch_rows(train)
 clutch_grouped=clutch_time_train.groupby(["team_id","shooter_id"])["shooter_id"].count()
+exploded_clutch_train=get_clutch_rows(exploded_train)
 clutch_shooters=clutch_grouped.groupby(level="team_id").idxmax().str[1]
 # count the number of times a player was on court for every shot his team took
 exploded_grouped=exploded_train.groupby(["team_id","shooting_lineup"])["shooting_lineup"].count()
 exploded_grouped.index=exploded_grouped.index.set_names("player_id",level=1)
+exploded_clutch_grouped=exploded_clutch_train.groupby(["team_id","shooting_lineup"])["shooting_lineup"].count()
+exploded_clutch_grouped.index=exploded_clutch_grouped.index.set_names("player_id",level=1)
+clutch_grouped.index=clutch_grouped.index.set_names("player_id",level=1)
+# total shots favours the player who played more, even if another player played less but shot more in 
+# the games he played, so use the player's share of the teams shots while he was on court
+shot_shares=grouped/exploded_grouped
+clutch_shot_shares=clutch_grouped/exploded_clutch_grouped
+# with only a few clutch shots, the share cannot be trusted
+# one player had a share of 1.0 from only 1 shot
+# at 33(median of exploded_clutch_grouped), one shot only moves the share by 3%
+enough_clutch=(exploded_clutch_grouped>=33)
+exploded_clutch_grouped_filtered=exploded_clutch_grouped[enough_clutch]
+# replace blanks in shot_share with 0, since it is possible 
+# there are players who were on the floor but never took a shot in train
+shot_shares_cleaned=shot_shares.fillna(0)
+clutch_shot_shares_cleaned=clutch_shot_shares.fillna(0)
+# all players start with their normal shot shares; only players who were
+# on court for 33 or more team clutch shots get their clutch shot shares instead
+clutch_share_estimate=shot_shares_cleaned.copy()
+clutch_share_estimate.loc[exploded_clutch_grouped_filtered.index]=clutch_shot_shares_cleaned
+exploded_train=exploded_train.join(shot_shares_cleaned.rename("shot_share"), on=["team_id","shooting_lineup"])
+exploded_train=exploded_train.join(clutch_share_estimate.rename("clutch_shot_share"), 
+                                   on=["team_id","shooting_lineup"])
+# the target: what the model will learn to predict. True for exactly one of the five players on each shot
+exploded_train["took_shot"]=exploded_train["shooter_id"]==exploded_train["shooting_lineup"]
+val["guess"]= val["team_id"].map(top_shooters)
+val["smart_guess"]=val.apply(get_highest_volume_shooter, axis=1,shot_counts=grouped)
+val["shot_share_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=shot_shares_cleaned)
+val["clutch_shot_share_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_share_estimate)
+# after the guesses because it's a copy of val's clutch rows, so it only 
+# has the columns val had till that moment
 clutch_time_val=get_clutch_rows(val)
 clutch_filter_mask=val.index.isin(clutch_time_val.index)
 clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, shot_counts=clutch_grouped)
@@ -148,9 +181,6 @@ print("smart guess on val:  ",check_accuracy(val,"smart_guess"))
 print("smart guess on clutch val:   ",check_accuracy(clutch_time_val,"smart_guess"))
 print("clutch guess on clutch val:  ",check_accuracy(clutch_time_val,"clutch_guess"))
 print("final guess: ", check_accuracy(val,"final_guess"))
-# total shots favours the player who played more, even if another player played less but shot more in 
-# the games he played, so use the player's share of the teams shots while he was on court
-shot_shares=grouped/exploded_grouped
-# replace blanks in shot_share with 0, since it is possible 
-# there are players who were on the floor but never took a shot in train
-shot_shares_cleaned=shot_shares.fillna(0)
+print("shot share guess:   ", check_accuracy(val,"shot_share_guess"))
+print("shot share guess on clutch rows: ", check_accuracy(clutch_time_val,"shot_share_guess"))
+print("clutch shot share guess on clutch rows:  ", check_accuracy(clutch_time_val,"clutch_shot_share_guess"))
