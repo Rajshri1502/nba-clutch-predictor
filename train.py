@@ -177,6 +177,7 @@ clutch_time_val["clutch_guess"]=val.apply(get_highest_volume_shooter, axis=1, sh
 # final guess combines smart guess on normal rows and clutch guess on clutch rows
 val["final_guess"]=val["smart_guess"]
 val.loc[clutch_filter_mask,"final_guess"]=clutch_time_val["clutch_guess"]
+exploded_train.to_csv("train_features.csv",index=False)
 print("smart guess on val:  ",check_accuracy(val,"smart_guess"))
 print("smart guess on clutch val:   ",check_accuracy(clutch_time_val,"smart_guess"))
 print("clutch guess on clutch val:  ",check_accuracy(clutch_time_val,"clutch_guess"))
